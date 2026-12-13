@@ -1,8 +1,8 @@
-# MazyOS Scraper
+# IFV Search
 
 Toda prospecção começa com uma lista. E montar essa lista na mão, copiando clínica por clínica do Google Maps pra uma planilha, come uma tarde inteira.
 
-O MazyOS Scraper faz isso em segundos. Você digita o nicho e o bairro, ele busca no Google Maps e devolve as empresas num mapa e numa planilha, já separando quem tem WhatsApp, quem não tem site e quem só tem Instagram.
+O IFV Search faz isso em segundos. Você digita o nicho e o bairro, ele busca no Google Maps e devolve as empresas num mapa e numa planilha, já separando quem tem WhatsApp, quem não tem site e quem só tem Instagram.
 
 No meu primeiro teste, "dentista" no Batel, em Curitiba, voltaram 31 clínicas em uns 20 segundos. Oito delas sem site.
 
@@ -19,7 +19,7 @@ No meu primeiro teste, "dentista" no Batel, em Curitiba, voltaram 31 clínicas e
 Abra o Claude Code numa pasta qualquer e cole isto:
 
 ```
-Clona o repositório https://github.com/mazzeoia/mazyos-scraper, entra na pasta e segue o CLAUDE.md pra instalar e abrir o MazyOS Scraper.
+Clona o repositório https://github.com/ifvpsicologia-maker/IFV-Search, entra na pasta e segue o CLAUDE.md pra instalar e abrir o IFV Search.
 ```
 
 Ele baixa o código, instala o que faltar e abre a ferramenta no navegador. Funciona no Windows, no Mac e no Linux. Quando ele pedir permissão pra rodar o script de instalação, pode aprovar.
@@ -28,13 +28,13 @@ Ele baixa o código, instala o que faltar e abre a ferramenta no navegador. Func
 
 1. Na lateral desta página, clique em **Releases** e baixe o arquivo `mazyos-scraper-windows.zip`.
 2. Extraia o zip numa pasta qualquer (Documentos, por exemplo).
-3. Dê dois cliques em **`Abrir MazyOS Scraper.cmd`**. O navegador abre sozinho em `http://localhost:8080`.
+3. Dê dois cliques em **`Abrir IFV Search.cmd`**. O navegador abre sozinho em `http://localhost:8080`.
 
 Na primeira vez ele baixa um navegador próprio (uns 150 MB), então a primeira busca demora um pouco mais.
 
 O Windows pode mostrar o aviso "O Windows protegeu o computador". Isso acontece porque o programa não tem assinatura digital paga, não porque tem algo errado. Clique em **Mais informações** e depois em **Executar assim mesmo**.
 
-Pra desligar, feche a janela "MazyOS Scraper" que fica minimizada na barra de tarefas.
+Pra desligar, feche a janela "IFV Search" que fica minimizada na barra de tarefas.
 
 Mac e Linux: use o caminho do Claude Code, ou rode `bash instalar.sh` e depois `bash abrir.sh` na pasta do projeto.
 
@@ -84,7 +84,7 @@ O que eu mudei nesta versão:
 - **Interface nova**, em português, com mapa ao vivo, painel de leads, filtros e planilha no padrão do Excel brasileiro.
 - **Correção pro Windows.** A versão oficial para de funcionar no Windows (as buscas voltam vazias, [issue #322](https://github.com/gosom/google-maps-scraper/issues/322)). O ajuste está em `third_party/scrapemate`.
 - **Rota nova na API**, `GET /api/v1/jobs/{id}/places`, que devolve as empresas de uma busca em JSON.
-- **Estatística de uso desligada.** O projeto original manda estatísticas anônimas de uso pro autor. O atalho `Abrir MazyOS Scraper.cmd` desliga isso (`DISABLE_TELEMETRY=1`).
+- **Estatística de uso desligada.** O projeto original manda estatísticas anônimas de uso pro autor. O atalho `Abrir IFV Search.cmd` desliga isso (`DISABLE_TELEMETRY=1`).
 
 ---
 
@@ -93,8 +93,8 @@ O que eu mudei nesta versão:
 Precisa do [Go 1.27](https://go.dev/dl/). Na pasta do projeto:
 
 ```bash
-go build -o mazyos-scraper .
-./mazyos-scraper -web -addr :8080 -data-folder webdata
+go build -o ifv-search .
+./ifv-search -web -addr :8080 -data-folder webdata
 ```
 
-No Windows, gere `mazyos-scraper.exe` e use o `Abrir MazyOS Scraper.cmd`. Os arquivos da interface ficam em `web/static/` (`templates/index.html`, `css/mazyos.css`, `js/mazyos.js`). Todas as opções de linha de comando estão no [README original](README-original.md).
+No Windows, gere `ifv-search.exe` e use o `Abrir IFV Search.cmd`. Os arquivos da interface ficam em `web/static/` (`templates/index.html`, `css/mazyos.css`, `js/mazyos.js`). Todas as opções de linha de comando estão no [README original](README-original.md).
