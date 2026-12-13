@@ -1,4 +1,4 @@
-﻿# Instala o MazyOS Scraper no Windows e abre no navegador.
+# Instala o IFV Search no Windows (compila a partir deste repositório) e abre no navegador.
 # Uso: powershell -ExecutionPolicy Bypass -File instalar.ps1 [-NaoAbrir]
 param([switch]$NaoAbrir)
 
@@ -6,29 +6,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location $PSScriptRoot
 
-$exe = Join-Path $PSScriptRoot 'mazyos-scraper.exe'
-
-function Baixar-Release {
-    try {
-        $rel = Invoke-RestMethod 'https://api.github.com/repos/mazzeoia/mazyos-scraper/releases/latest'
-    } catch {
-        return $false
-    }
-    $asset = $rel.assets | Where-Object { $_.name -like '*windows*.zip' } | Select-Object -First 1
-    if (-not $asset) { return $false }
-
-    Write-Host "Baixando $($asset.name) ($($rel.tag_name))..."
-    $tmp = Join-Path $env:TEMP ('mazyos-scraper-' + [guid]::NewGuid())
-    New-Item -ItemType Directory -Force $tmp | Out-Null
-    $zip = Join-Path $tmp 'release.zip'
-    Invoke-WebRequest $asset.browser_download_url -OutFile $zip
-    Expand-Archive $zip -DestinationPath $tmp -Force
-    $novo = Get-ChildItem $tmp -Recurse -Filter 'mazyos-scraper.exe' | Select-Object -First 1
-    if (-not $novo) { return $false }
-    Copy-Item $novo.FullName $exe -Force
-    Remove-Item $tmp -Recurse -Force
-    return $true
-}
+$exe = Join-Path $PSScriptRoot 'ifv-search.exe'
 
 function Achar-Go {
     $cmd = Get-Command go -ErrorAction SilentlyContinue
@@ -49,20 +27,22 @@ function Achar-Go {
     return $local
 }
 
-if (Test-Path $exe) {
-    Write-Host 'mazyos-scraper.exe já existe, pulando a instalação.'
-} elseif (-not (Baixar-Release)) {
-    Write-Host 'Sem executável pronto no Release. Compilando a partir do código...'
-    $go = Achar-Go
-    & $go build -ldflags '-s -w' -o $exe .
-    if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
+Write-Host 'Compilando IFV Search a partir deste código (marca IFV)...'
+$go = Achar-Go
+& $go build -ldflags '-s -w' -o $exe .
+if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
+
+# Remove o executável antigo do MazyOS, se existir nesta pasta
+$antigo = Join-Path $PSScriptRoot 'mazyos-scraper.exe'
+if (Test-Path $antigo) {
+    Remove-Item $antigo -Force
 }
 
 Write-Host ''
-Write-Host 'MazyOS Scraper instalado.'
-Write-Host 'Pra abrir depois: dois cliques em "Abrir MazyOS Scraper.cmd".'
+Write-Host 'IFV Search instalado.'
+Write-Host 'Pra abrir depois: dois cliques em "Abrir IFV Search.cmd".'
 
 if (-not $NaoAbrir) {
-    Start-Process -FilePath (Join-Path $PSScriptRoot 'Abrir MazyOS Scraper.cmd') -WorkingDirectory $PSScriptRoot
+    Start-Process -FilePath (Join-Path $PSScriptRoot 'Abrir IFV Search.cmd') -WorkingDirectory $PSScriptRoot
     Write-Host 'Abrindo em http://localhost:8080 (a primeira busca baixa um navegador, uns 150 MB).'
 }
