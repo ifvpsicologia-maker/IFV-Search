@@ -1,4 +1,6 @@
-# Instala o IFV Search no Windows (compila a partir deste repositório) e abre no navegador.
+# Instala o IFV Search no Windows e abre no navegador.
+# Preferência: baixa o exe do último Release deste repositório.
+# Se não houver Release, compila a partir do código.
 # Uso: powershell -ExecutionPolicy Bypass -File instalar.ps1 [-NaoAbrir]
 param([switch]$NaoAbrir)
 
@@ -7,6 +9,32 @@ $ProgressPreference = 'SilentlyContinue'
 Set-Location $PSScriptRoot
 
 $exe = Join-Path $PSScriptRoot 'ifv-search.exe'
+
+function Baixar-Release {
+    try {
+        $rel = Invoke-RestMethod 'https://api.github.com/repos/ifvpsicologia-maker/IFV-Search/releases/latest'
+    } catch {
+        return $false
+    }
+    $asset = $rel.assets | Where-Object { $_.name -like '*windows*.zip' } | Select-Object -First 1
+    if (-not $asset) { return $false }
+
+    Write-Host "Baixando $($asset.name) ($($rel.tag_name))..."
+    $tmp = Join-Path $env:TEMP ('ifv-search-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    $zip = Join-Path $tmp 'release.zip'
+    Invoke-WebRequest $asset.browser_download_url -OutFile $zip
+    Expand-Archive $zip -DestinationPath $tmp -Force
+    $novo = Get-ChildItem $tmp -Recurse -Filter 'ifv-search.exe' | Select-Object -First 1
+    if (-not $novo) { return $false }
+    Copy-Item $novo.FullName $exe -Force
+    $cmd = Get-ChildItem $tmp -Recurse -Filter 'Abrir IFV Search.cmd' | Select-Object -First 1
+    if ($cmd) {
+        Copy-Item $cmd.FullName (Join-Path $PSScriptRoot 'Abrir IFV Search.cmd') -Force
+    }
+    Remove-Item $tmp -Recurse -Force
+    return $true
+}
 
 function Achar-Go {
     $cmd = Get-Command go -ErrorAction SilentlyContinue
@@ -27,12 +55,17 @@ function Achar-Go {
     return $local
 }
 
-Write-Host 'Compilando IFV Search a partir deste código (marca IFV)...'
-$go = Achar-Go
-& $go build -ldflags '-s -w' -o $exe .
-if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
+if (Test-Path $exe) {
+    Write-Host 'ifv-search.exe já existe, pulando a instalação.'
+} elseif (Baixar-Release) {
+    Write-Host 'Executável baixado do Release.'
+} else {
+    Write-Host 'Sem Release com ZIP Windows. Compilando a partir deste código...'
+    $go = Achar-Go
+    & $go build -ldflags '-s -w' -o $exe .
+    if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
+}
 
-# Remove o executável antigo do MazyOS, se existir nesta pasta
 $antigo = Join-Path $PSScriptRoot 'mazyos-scraper.exe'
 if (Test-Path $antigo) {
     Remove-Item $antigo -Force
