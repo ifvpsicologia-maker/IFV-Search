@@ -14,14 +14,21 @@ No meu primeiro teste, "dentista" no Batel, em Curitiba, voltaram 31 clínicas e
 
 ## Como instalar
 
-### Windows (o jeito mais fácil)
+### Pelo Claude Code (o jeito mais fácil)
 
-1. Abra a página **[Releases](https://github.com/ifvpsicologia-maker/IFV-Search/releases)**.
-2. Baixe o arquivo **`IFV-Search-windows.zip`**.
-3. Extraia o zip numa pasta qualquer (Documentos, por exemplo).  
-   Importante: use **Extrair tudo** — não rode de dentro do `.zip`.
-4. Dê dois cliques em **`Abrir IFV Search.cmd`**.
-5. O navegador abre sozinho em `http://localhost:8080`.
+Abra o Claude Code numa pasta qualquer e cole isto:
+
+```
+Clona o repositório https://github.com/ifvpsicologia-maker/IFV-Search, entra na pasta e segue o CLAUDE.md pra instalar e abrir o IFV Search.
+```
+
+Ele baixa o código, instala o que faltar e abre a ferramenta no navegador. Funciona no Windows, no Mac e no Linux. Quando ele pedir permissão pra rodar o script de instalação, pode aprovar.
+
+### Na mão (Windows)
+
+1. Na lateral desta página, clique em **Releases** e baixe o arquivo `mazyos-scraper-windows.zip`.
+2. Extraia o zip numa pasta qualquer (Documentos, por exemplo).
+3. Dê dois cliques em **`Abrir IFV Search.cmd`**. O navegador abre sozinho em `http://localhost:8080`.
 
 Na primeira vez ele baixa um navegador próprio (uns 150 MB), então a primeira busca demora um pouco mais.
 
@@ -29,20 +36,7 @@ O Windows pode mostrar o aviso "O Windows protegeu o computador". Isso acontece 
 
 Pra desligar, feche a janela "IFV Search" que fica minimizada na barra de tarefas.
 
-### Mac / Linux
-
-Na pasta do projeto: `bash instalar.sh` e depois `bash abrir.sh`.
-
-### A partir do código (Windows, se não houver Release)
-
-1. Baixe o ZIP do repositório ou clone o GitHub.
-2. Extraia e, no PowerShell dentro da pasta:
-
-```
-powershell -ExecutionPolicy Bypass -File .\instalar.ps1
-```
-
-Isso compila o `ifv-search.exe` e abre o programa.
+Mac e Linux: use o caminho do Claude Code, ou rode `bash instalar.sh` e depois `bash abrir.sh` na pasta do projeto.
 
 ---
 

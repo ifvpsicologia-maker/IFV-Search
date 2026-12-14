@@ -13,8 +13,8 @@
     (function () {
         var places = {{ . }};
 
-        var LEAFLET_CSS = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
-        var LEAFLET_JS = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+        var LEAFLET_CSS = '/static/vendor/leaflet/leaflet.min.css';
+        var LEAFLET_JS = '/static/vendor/leaflet/leaflet.min.js';
 
         // ensureLeaflet lazily loads Leaflet (CSS + JS) the first time the map
         // is opened, then invokes callback once it is available.

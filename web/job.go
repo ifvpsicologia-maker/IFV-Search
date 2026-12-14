@@ -13,6 +13,7 @@ const (
 	StatusWorking = "working"
 	StatusOK      = "ok"
 	StatusFailed  = "failed"
+	StatusStopped = "stopped"
 )
 
 type SelectParams struct {

@@ -4,6 +4,7 @@ package webrunner
 import (
 	"context"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,11 +64,92 @@ func TestScrapeJobMarksOKBeforeClosingMate(t *testing.T) {
 	}
 }
 
-type fakeMate struct {
-	onClose func()
+func TestScrapeJobStopDoesNotMarkFinished(t *testing.T) {
+	t.Parallel()
+
+	repo := &memoryJobRepo{}
+	svc := web.NewService(repo, t.TempDir())
+	job := web.Job{
+		ID:     "job-stop",
+		Name:   "dentistas",
+		Date:   time.Now().UTC(),
+		Status: web.StatusPending,
+		Data: web.JobData{
+			Keywords: []string{"dentista"},
+			Lang:     "pt",
+			Depth:    1,
+			MaxTime:  time.Minute,
+		},
+	}
+
+	if err := svc.Create(context.Background(), &job); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+
+	started := make(chan struct{})
+	w := &webrunner{
+		svc: svc,
+		cfg: &runner.Config{DataFolder: t.TempDir(), Concurrency: 1},
+		setupMate: func(context.Context, io.Writer, *web.Job) (mateRunner, error) {
+			return fakeMate{start: func(ctx context.Context, _ ...scrapemate.IJob) error {
+				close(started)
+				<-ctx.Done()
+
+				return ctx.Err()
+			}}, nil
+		},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- w.scrapeJob(context.Background(), &job)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("scrape did not start")
+	}
+
+	current, err := svc.Get(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+
+	current.Status = web.StatusStopped
+	if err := svc.Update(context.Background(), &current); err != nil {
+		t.Fatalf("stop job: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("scrape job: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scrape did not stop")
+	}
+
+	got, err := svc.Get(context.Background(), job.ID)
+	if err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+
+	if got.Status != web.StatusStopped {
+		t.Fatalf("status = %q, want stopped", got.Status)
+	}
 }
 
-func (m fakeMate) Start(context.Context, ...scrapemate.IJob) error {
+type fakeMate struct {
+	onClose func()
+	start   func(context.Context, ...scrapemate.IJob) error
+}
+
+func (m fakeMate) Start(ctx context.Context, jobs ...scrapemate.IJob) error {
+	if m.start != nil {
+		return m.start(ctx, jobs...)
+	}
+
 	return nil
 }
 
@@ -80,14 +162,21 @@ func (m fakeMate) Close() error {
 }
 
 type memoryJobRepo struct {
+	mu   sync.Mutex
 	jobs map[string]web.Job
 }
 
 func (r *memoryJobRepo) Get(_ context.Context, id string) (web.Job, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	return r.jobs[id], nil
 }
 
 func (r *memoryJobRepo) Create(_ context.Context, job *web.Job) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	if r.jobs == nil {
 		r.jobs = make(map[string]web.Job)
 	}
@@ -98,11 +187,17 @@ func (r *memoryJobRepo) Create(_ context.Context, job *web.Job) error {
 }
 
 func (r *memoryJobRepo) Delete(_ context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	delete(r.jobs, id)
 	return nil
 }
 
 func (r *memoryJobRepo) Select(_ context.Context, params web.SelectParams) ([]web.Job, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	var jobs []web.Job
 
 	for id := range r.jobs {
@@ -138,6 +233,9 @@ func (r *memoryJobRepo) Select(_ context.Context, params web.SelectParams) ([]we
 }
 
 func (r *memoryJobRepo) Count(_ context.Context, params web.SelectParams) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	count := 0
 
 	for id := range r.jobs {
@@ -151,6 +249,9 @@ func (r *memoryJobRepo) Count(_ context.Context, params web.SelectParams) (int, 
 }
 
 func (r *memoryJobRepo) Update(_ context.Context, job *web.Job) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	r.jobs[job.ID] = *job
 	return nil
 }

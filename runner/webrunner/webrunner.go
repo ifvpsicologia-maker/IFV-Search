@@ -138,6 +138,10 @@ func (w *webrunner) work(ctx context.Context) error {
 }
 
 func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
+	if current, err := w.svc.Get(ctx, job.ID); err == nil && current.Status == web.StatusStopped {
+		return nil
+	}
+
 	job.Status = web.StatusWorking
 
 	err := w.svc.Update(ctx, job)
@@ -239,22 +243,49 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 
 		go exitMonitor.Run(mateCtx)
 
+		watchCtx, stopWatch := context.WithCancel(context.Background())
+		defer stopWatch()
+
+		go func() {
+			ticker := time.NewTicker(200 * time.Millisecond)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-watchCtx.Done():
+					return
+				case <-ticker.C:
+					current, getErr := w.svc.Get(context.Background(), job.ID)
+					if getErr == nil && current.Status == web.StatusStopped {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+
 		err = mate.Start(mateCtx, seedJobs...)
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 			cancel()
 
-			err2 := w.svc.Update(ctx, job)
-			if err2 != nil {
-				log.Printf("failed to update job status: %v", err2)
-			}
+			if current, getErr := w.svc.Get(context.Background(), job.ID); getErr != nil || current.Status != web.StatusStopped {
+				err2 := w.svc.Update(ctx, job)
+				if err2 != nil {
+					log.Printf("failed to update job status: %v", err2)
+				}
 
-			return err
+				return err
+			}
 		}
 
 		cancel()
 	}
 
 	job.Status = web.StatusOK
+
+	if current, err := w.svc.Get(context.Background(), job.ID); err == nil && current.Status == web.StatusStopped {
+		job.Status = web.StatusStopped
+	}
 
 	return w.svc.Update(ctx, job)
 }

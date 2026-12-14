@@ -94,6 +94,21 @@ func New(svc *Service, addr string) (*Server, error) {
 		}
 	})
 
+	mux.HandleFunc("/api/v1/jobs/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		r = requestWithID(r)
+
+		if r.Method != http.MethodPost {
+			renderJSON(w, http.StatusMethodNotAllowed, apiError{
+				Code:    http.StatusMethodNotAllowed,
+				Message: methodNotAllowedMessage,
+			})
+
+			return
+		}
+
+		ans.apiStopJob(w, r)
+	})
+
 	mux.HandleFunc("/api/v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		r = requestWithID(r)
 
@@ -127,6 +142,20 @@ func New(svc *Service, addr string) (*Server, error) {
 		}
 
 		ans.download(w, r)
+	})
+
+	mux.HandleFunc("/api/v1/marks", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			ans.apiGetMarks(w, r)
+		case http.MethodPut:
+			ans.apiPutMark(w, r)
+		default:
+			renderJSON(w, http.StatusMethodNotAllowed, apiError{
+				Code:    http.StatusMethodNotAllowed,
+				Message: methodNotAllowedMessage,
+			})
+		}
 	})
 
 	mux.HandleFunc("/api/v1/jobs/{id}/places", func(w http.ResponseWriter, r *http.Request) {
@@ -681,6 +710,55 @@ func (s *Server) viewJob(w http.ResponseWriter, r *http.Request) {
 // apiGetPlaces returns the job's places as JSON. While a job is still running
 // its CSV is being written, so a partial read returns an empty list instead of
 // an error and the client simply polls again.
+func (s *Server) apiGetMarks(w http.ResponseWriter, r *http.Request) {
+	marks, err := s.svc.ListMarks(r.Context())
+	if err != nil {
+		renderJSON(w, http.StatusInternalServerError, apiError{
+			Code:    http.StatusInternalServerError,
+			Message: err.Error(),
+		})
+
+		return
+	}
+
+	renderJSON(w, http.StatusOK, marks)
+}
+
+func (s *Server) apiPutMark(w http.ResponseWriter, r *http.Request) {
+	var mark PlaceMark
+
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&mark); err != nil {
+		renderJSON(w, http.StatusUnprocessableEntity, apiError{
+			Code:    http.StatusUnprocessableEntity,
+			Message: "invalid mark",
+		})
+
+		return
+	}
+
+	mark.Normalize()
+
+	if err := mark.Validate(); err != nil {
+		renderJSON(w, http.StatusUnprocessableEntity, apiError{
+			Code:    http.StatusUnprocessableEntity,
+			Message: err.Error(),
+		})
+
+		return
+	}
+
+	if err := s.svc.SaveMark(r.Context(), mark); err != nil {
+		renderJSON(w, http.StatusInternalServerError, apiError{
+			Code:    http.StatusInternalServerError,
+			Message: err.Error(),
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) apiGetPlaces(w http.ResponseWriter, r *http.Request) {
 	id, ok := getIDFromRequest(r)
 	if !ok {
@@ -698,6 +776,50 @@ func (s *Server) apiGetPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderJSON(w, http.StatusOK, places)
+}
+
+func (s *Server) apiStopJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := getIDFromRequest(r)
+	if !ok {
+		renderJSON(w, http.StatusUnprocessableEntity, apiError{
+			Code:    http.StatusUnprocessableEntity,
+			Message: "Invalid ID",
+		})
+
+		return
+	}
+
+	job, err := s.svc.Get(r.Context(), id.String())
+	if err != nil {
+		renderJSON(w, http.StatusNotFound, apiError{
+			Code:    http.StatusNotFound,
+			Message: http.StatusText(http.StatusNotFound),
+		})
+
+		return
+	}
+
+	if job.Status != StatusPending && job.Status != StatusWorking {
+		renderJSON(w, http.StatusConflict, apiError{
+			Code:    http.StatusConflict,
+			Message: "a busca já terminou",
+		})
+
+		return
+	}
+
+	job.Status = StatusStopped
+
+	if err := s.svc.Update(r.Context(), &job); err != nil {
+		renderJSON(w, http.StatusInternalServerError, apiError{
+			Code:    http.StatusInternalServerError,
+			Message: err.Error(),
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) apiDeleteJob(w http.ResponseWriter, r *http.Request) {
@@ -746,11 +868,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-XSS-Protection", "1; mode=block")
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self' cdn.redoc.ly cdnjs.cloudflare.com 'unsafe-inline' 'unsafe-eval'; "+
+				"script-src 'self' cdn.redoc.ly 'unsafe-inline' 'unsafe-eval'; "+
 				"worker-src 'self' blob:; "+
-				"style-src 'self' 'unsafe-inline' fonts.googleapis.com cdnjs.cloudflare.com; "+
-				"img-src 'self' data: cdn.redoc.ly cdnjs.cloudflare.com *.tile.openstreetmap.org *.basemaps.cartocdn.com; "+
-				"font-src 'self' fonts.gstatic.com; "+
+				"style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data: cdn.redoc.ly *.tile.openstreetmap.org *.basemaps.cartocdn.com; "+
+				"font-src 'self'; "+
 				"connect-src 'self' nominatim.openstreetmap.org")
 
 		next.ServeHTTP(w, r)

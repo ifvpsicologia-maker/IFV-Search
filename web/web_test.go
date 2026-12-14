@@ -2,7 +2,9 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type mutableJobRepo struct {
@@ -126,10 +129,14 @@ func TestSecurityHeadersAllowMapResources(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	csp := rec.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"tile.openstreetmap.org", "cdnjs.cloudflare.com"} {
+	for _, want := range []string{"tile.openstreetmap.org"} {
 		if !strings.Contains(csp, want) {
 			t.Fatalf("CSP missing %q: %s", want, csp)
 		}
+	}
+
+	if strings.Contains(csp, "cdnjs.cloudflare.com") {
+		t.Fatalf("CSP still allows the Leaflet CDN: %s", csp)
 	}
 }
 
@@ -261,5 +268,190 @@ func TestDeleteRendersClampedCurrentPage(t *testing.T) {
 
 	if rows := strings.Count(body, "<tr>"); rows != 20 {
 		t.Fatalf("got %d rows, want 20", rows)
+	}
+}
+
+type markMemory struct {
+	mockJobRepo
+	marks map[string]PlaceMark
+}
+
+func (m *markMemory) ListMarks(context.Context) ([]PlaceMark, error) {
+	marks := []PlaceMark{}
+
+	for _, mark := range m.marks {
+		marks = append(marks, mark)
+	}
+
+	return marks, nil
+}
+
+func (m *markMemory) SaveMark(_ context.Context, mark PlaceMark) error {
+	mark.Normalize()
+
+	if err := mark.Validate(); err != nil {
+		return err
+	}
+
+	if m.marks == nil {
+		m.marks = map[string]PlaceMark{}
+	}
+
+	if mark.Empty() {
+		delete(m.marks, mark.Key)
+
+		return nil
+	}
+
+	m.marks[mark.Key] = mark
+
+	return nil
+}
+
+func TestPutMarkThenGetReturnsIt(t *testing.T) {
+	srv := newTestServerWithRepo(t, &markMemory{})
+
+	put := httptest.NewRequest(http.MethodPut, "/api/v1/marks", bytes.NewBufferString(
+		`{"key":"https://maps.example/clinica","status":"do_not_contact","note":"pediu para sair"}`,
+	))
+	putRec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(putRec, put)
+
+	if putRec.Code != http.StatusNoContent && putRec.Code != http.StatusOK {
+		t.Fatalf("PUT status %d body %s", putRec.Code, putRec.Body.String())
+	}
+
+	get := httptest.NewRequest(http.MethodGet, "/api/v1/marks", http.NoBody)
+	getRec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(getRec, get)
+
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET status %d body %s", getRec.Code, getRec.Body.String())
+	}
+
+	var marks []PlaceMark
+	if err := json.Unmarshal(getRec.Body.Bytes(), &marks); err != nil {
+		t.Fatalf("decode: %v body %s", err, getRec.Body.String())
+	}
+
+	if len(marks) != 1 || marks[0].Status != MarkDoNotContact || marks[0].Note != "pediu para sair" {
+		t.Fatalf("marks = %+v", marks)
+	}
+}
+
+func TestStopJobMarksItStoppedAndKeepsTheRecord(t *testing.T) {
+	const id = "33333333-3333-3333-3333-333333333333"
+
+	repo := &stopRepo{job: Job{
+		ID:     id,
+		Name:   "dentistas",
+		Status: StatusWorking,
+		Date:   time.Now().UTC(),
+	}}
+	srv := newTestServerWithRepo(t, repo)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+id+"/stop", http.NoBody)
+	rec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d, want 204; body %s", rec.Code, rec.Body.String())
+	}
+
+	if repo.job.Status != StatusStopped {
+		t.Fatalf("status = %q, want stopped", repo.job.Status)
+	}
+
+	if repo.job.ID != id {
+		t.Fatalf("job was replaced: %+v", repo.job)
+	}
+}
+
+func TestStopFinishedJobStaysFinished(t *testing.T) {
+	const id = "44444444-4444-4444-4444-444444444444"
+
+	repo := &stopRepo{job: Job{ID: id, Name: "dentistas", Status: StatusOK}}
+	srv := newTestServerWithRepo(t, repo)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs/"+id+"/stop", http.NoBody)
+	rec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status %d, want 409; body %s", rec.Code, rec.Body.String())
+	}
+
+	if repo.job.Status != StatusOK {
+		t.Fatalf("finished job changed to %q", repo.job.Status)
+	}
+}
+
+type stopRepo struct {
+	mockJobRepo
+	job Job
+}
+
+func (r *stopRepo) Get(context.Context, string) (Job, error) {
+	return r.job, nil
+}
+
+func (r *stopRepo) Update(_ context.Context, job *Job) error {
+	r.job = *job
+
+	return nil
+}
+
+func TestPutMarkStoresCallbackDate(t *testing.T) {
+	srv := newTestServerWithRepo(t, &markMemory{})
+
+	put := httptest.NewRequest(http.MethodPut, "/api/v1/marks", bytes.NewBufferString(
+		`{"key":"https://maps.example/clinica","status":"contacted","note":"ligar de novo","callback_on":"2026-12-20"}`,
+	))
+	rec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(rec, put)
+
+	if rec.Code != http.StatusNoContent && rec.Code != http.StatusOK {
+		t.Fatalf("PUT status %d body %s", rec.Code, rec.Body.String())
+	}
+
+	get := httptest.NewRequest(http.MethodGet, "/api/v1/marks", http.NoBody)
+	getRec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(getRec, get)
+
+	var marks []PlaceMark
+	if err := json.Unmarshal(getRec.Body.Bytes(), &marks); err != nil {
+		t.Fatalf("decode: %v body %s", err, getRec.Body.String())
+	}
+
+	if len(marks) != 1 || marks[0].CallbackOn != "2026-12-20" || marks[0].Status != MarkContacted {
+		t.Fatalf("marks = %+v", marks)
+	}
+}
+
+func TestPutMarkRejectsBadCallbackDate(t *testing.T) {
+	srv := newTestServerWithRepo(t, &markMemory{})
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/marks", bytes.NewBufferString(
+		`{"key":"https://maps.example/clinica","callback_on":"amanha"}`,
+	))
+	rec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d, want 422; body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPutMarkRejectsUnknownStatus(t *testing.T) {
+	srv := newTestServerWithRepo(t, &markMemory{})
+
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/marks", bytes.NewBufferString(
+		`{"key":"https://maps.example/clinica","status":"interessado"}`,
+	))
+	rec := httptest.NewRecorder()
+	srv.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d, want 422; body %s", rec.Code, rec.Body.String())
 	}
 }

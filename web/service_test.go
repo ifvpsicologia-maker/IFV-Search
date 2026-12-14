@@ -3,9 +3,12 @@ package web
 
 import (
 	"context"
+	"encoding/csv"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func writeCSV(t *testing.T, dir, id, content string) {
@@ -34,7 +37,7 @@ func TestGetPlacesParsesCSV(t *testing.T) {
 	}
 
 	p := places[0]
-	if p.Title != "Coffee Place" || p.Latitude != 37.7749 || p.Longitude != -122.4194 {
+	if p.Title != "Coffee Place" || p.Latitude != 37.7749 || p.Longitude != -122.4194 || !p.Located {
 		t.Fatalf("unexpected place: %+v", p)
 	}
 
@@ -43,7 +46,7 @@ func TestGetPlacesParsesCSV(t *testing.T) {
 	}
 }
 
-func TestGetPlacesSkipsRowsWithoutCoords(t *testing.T) {
+func TestGetPlacesKeepsRowsWithoutCoordsOffTheMap(t *testing.T) {
 	dir := t.TempDir()
 	svc := NewService(nil, dir)
 
@@ -59,12 +62,22 @@ func TestGetPlacesSkipsRowsWithoutCoords(t *testing.T) {
 		t.Fatalf("GetPlaces: %v", err)
 	}
 
-	if len(places) != 1 {
-		t.Fatalf("expected 1 place, got %d", len(places))
+	if len(places) != 4 {
+		t.Fatalf("expected 4 places, got %d: %+v", len(places), places)
 	}
 
-	if places[0].Title != "Good" {
-		t.Fatalf("unexpected place: %+v", places[0])
+	for _, p := range places {
+		if p.Title == "Good" {
+			if !p.Located || p.Latitude != 1.5 || p.Longitude != 2.5 {
+				t.Fatalf("located place: %+v", p)
+			}
+
+			continue
+		}
+
+		if p.Located || p.Latitude != 0 || p.Longitude != 0 {
+			t.Fatalf("unlocated place should not carry coordinates: %+v", p)
+		}
 	}
 }
 
@@ -85,14 +98,58 @@ func TestGetPlacesSkipsNonFiniteAndOutOfRangeCoords(t *testing.T) {
 		t.Fatalf("GetPlaces: %v", err)
 	}
 
-	if len(places) != 2 {
-		t.Fatalf("expected 2 places (BadRating + Good), got %d: %+v", len(places), places)
+	if len(places) != 5 {
+		t.Fatalf("expected 5 places, got %d: %+v", len(places), places)
 	}
 
 	for _, p := range places {
-		if p.Title == "BadRating" && p.ReviewRating != 0 {
-			t.Fatalf("non-finite rating should be sanitized to 0, got %v", p.ReviewRating)
+		switch p.Title {
+		case "BadRating":
+			if !p.Located || p.ReviewRating != 0 {
+				t.Fatalf("bad rating should stay on the map with rating 0: %+v", p)
+			}
+		case "Good":
+			if !p.Located || p.ReviewRating != 4.5 {
+				t.Fatalf("good place: %+v", p)
+			}
+		default:
+			if p.Located || p.Latitude != 0 || p.Longitude != 0 {
+				t.Fatalf("unusable coordinates should stay off the map: %+v", p)
+			}
 		}
+	}
+}
+
+func TestGetPlacesMergesDuplicatesByMapLink(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService(nil, dir)
+
+	csv := "title,address,latitude,longitude,link,phone,website,emails,review_rating,review_count\n" +
+		"Clinica Alfa,Rua 1,-16.7,-49.26,https://maps.example/alfa,,https://alfa.example,,4.2,3\n" +
+		"Clinica Alfa,Rua 1,, ,https://maps.example/alfa,62999990000,,ana@alfa.example,4.8,20\n" +
+		"Outra,Rua 2,-16.71,-49.27,https://maps.example/beta,6233330000,,,4.0,1\n"
+	writeCSV(t, dir, "job-dup", csv)
+
+	places, err := svc.GetPlaces(context.Background(), "job-dup")
+	if err != nil {
+		t.Fatalf("GetPlaces: %v", err)
+	}
+
+	if len(places) != 2 {
+		t.Fatalf("expected 2 places after merge, got %d: %+v", len(places), places)
+	}
+
+	alfa := places[0]
+	if alfa.Link != "https://maps.example/alfa" {
+		t.Fatalf("first place should stay the first company: %+v", alfa)
+	}
+
+	if alfa.Phone != "62999990000" || alfa.Website != "https://alfa.example" || alfa.Emails != "ana@alfa.example" {
+		t.Fatalf("merge should keep the filled fields: %+v", alfa)
+	}
+
+	if !alfa.Located || alfa.ReviewCount != 20 || alfa.ReviewRating != 4.8 {
+		t.Fatalf("merge should keep the location and the richer rating: %+v", alfa)
 	}
 }
 
@@ -306,5 +363,63 @@ func TestListJobsSupportsLegacyRepositoryWithoutCount(t *testing.T) {
 
 	if page.Total != 21 || len(page.Jobs) != 1 {
 		t.Fatalf("unexpected page: %+v", page)
+	}
+}
+
+func TestTodayHoursUsesTheWeekday(t *testing.T) {
+	raw := `{"Monday":["9 AM–6 PM"],"segunda-feira":["8h–12h"],"Sunday":["Fechado"]}`
+	monday := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+
+	if got := todayHours(raw, monday); got != "9 AM–6 PM" {
+		t.Fatalf("monday hours = %q", got)
+	}
+
+	sunday := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+	if got := todayHours(raw, sunday); got != "Fechado" {
+		t.Fatalf("sunday hours = %q", got)
+	}
+
+	if got := todayHours("", monday); got != "" {
+		t.Fatalf("empty hours = %q", got)
+	}
+}
+
+func TestOwnerNameReadsGoogleJSON(t *testing.T) {
+	if got := ownerName(`{"id":"1","name":"Ana Costa","link":""}`); got != "Ana Costa" {
+		t.Fatalf("owner = %q", got)
+	}
+
+	if got := ownerName(""); got != "" {
+		t.Fatalf("empty owner = %q", got)
+	}
+}
+
+func TestGetPlacesReadsOwnerAndHours(t *testing.T) {
+	dir := t.TempDir()
+	svc := NewService(nil, dir)
+
+	hours := `{"Monday":["9 AM–6 PM"],"Tuesday":["9 AM–6 PM"],"Wednesday":["9 AM–6 PM"],"Thursday":["9 AM–6 PM"],"Friday":["9 AM–6 PM"],"Saturday":["9 AM–6 PM"],"Sunday":["9 AM–6 PM"]}`
+	var buf strings.Builder
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"title", "latitude", "longitude", "link", "open_hours", "owner"})
+	_ = w.Write([]string{"Clinica Alfa", "-16.7", "-49.26", "https://maps.example/alfa", hours, `{"id":"1","name":"Ana Costa","link":""}`})
+	w.Flush()
+	writeCSV(t, dir, "job-hours", buf.String())
+
+	places, err := svc.GetPlaces(context.Background(), "job-hours")
+	if err != nil {
+		t.Fatalf("GetPlaces: %v", err)
+	}
+
+	if len(places) != 1 {
+		t.Fatalf("places = %+v", places)
+	}
+
+	if places[0].Owner != "Ana Costa" {
+		t.Fatalf("owner = %q", places[0].Owner)
+	}
+
+	if places[0].Hours != "9 AM–6 PM" {
+		t.Fatalf("hours = %q", places[0].Hours)
 	}
 }

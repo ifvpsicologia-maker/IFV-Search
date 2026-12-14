@@ -6,10 +6,7 @@ Quem usa este repositório normalmente não é programador. Fale em português, 
 
 ## Quando pedirem pra instalar ou abrir
 
-Para quem só quer usar no Windows (sem código): orientar a baixar `IFV-Search-windows.zip` em
-https://github.com/ifvpsicologia-maker/IFV-Search/releases , extrair e dar dois cliques em `Abrir IFV Search.cmd`.
-
-Se estiver trabalhando a partir do repositório, rode o script da plataforma:
+Rode o script da plataforma, a partir da raiz do repositório:
 
 - **Windows:** `powershell -ExecutionPolicy Bypass -File instalar.ps1`
   Baixa o `ifv-search.exe` pronto do último Release. Se não houver Release, instala o Go na pasta do usuário e compila. No fim, abre o `Abrir IFV Search.cmd`, que sobe o servidor minimizado e abre `http://localhost:8080`.

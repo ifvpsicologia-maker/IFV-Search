@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // sqlite driver
@@ -247,7 +248,78 @@ func createSchema(db *sql.DB) error {
 
 		CREATE INDEX IF NOT EXISTS idx_jobs_created_at_id
 			ON jobs (created_at DESC, id DESC);
+
+		CREATE TABLE IF NOT EXISTS place_marks (
+			place_key TEXT PRIMARY KEY,
+			status TEXT NOT NULL,
+			note TEXT NOT NULL,
+			updated_at INT NOT NULL,
+			callback_on TEXT NOT NULL DEFAULT ''
+		);
 	`)
+	if err != nil {
+		return err
+	}
+
+	_, err = db.Exec(`ALTER TABLE place_marks ADD COLUMN callback_on TEXT NOT NULL DEFAULT ''`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+
+	return nil
+}
+
+func (repo *repo) ListMarks(ctx context.Context) ([]web.PlaceMark, error) {
+	const q = `SELECT place_key, status, note, callback_on FROM place_marks ORDER BY place_key`
+
+	rows, err := repo.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	marks := []web.PlaceMark{}
+
+	for rows.Next() {
+		var mark web.PlaceMark
+		if err := rows.Scan(&mark.Key, &mark.Status, &mark.Note, &mark.CallbackOn); err != nil {
+			return nil, err
+		}
+
+		marks = append(marks, mark)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return marks, nil
+}
+
+func (repo *repo) SaveMark(ctx context.Context, mark web.PlaceMark) error {
+	mark.Normalize()
+
+	if err := mark.Validate(); err != nil {
+		return err
+	}
+
+	if mark.Empty() {
+		_, err := repo.db.ExecContext(ctx, `DELETE FROM place_marks WHERE place_key = ?`, mark.Key)
+
+		return err
+	}
+
+	const q = `
+		INSERT INTO place_marks (place_key, status, note, callback_on, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(place_key) DO UPDATE SET
+			status = excluded.status,
+			note = excluded.note,
+			callback_on = excluded.callback_on,
+			updated_at = excluded.updated_at`
+
+	_, err := repo.db.ExecContext(ctx, q, mark.Key, mark.Status, mark.Note, mark.CallbackOn, time.Now().UTC().Unix())
 
 	return err
 }

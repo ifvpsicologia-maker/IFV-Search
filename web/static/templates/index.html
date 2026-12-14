@@ -5,10 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>IFV Search</title>
     <link rel="icon" type="image/png" href="/static/img/ifv-simbolo.png">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+    <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.min.css">
     <link rel="stylesheet" href="/static/css/mazyos.css">
 </head>
 <body>
@@ -57,6 +54,7 @@
                         <button type="button" data-qty="200">200+</button>
                     </div>
                 </div>
+                <p class="qty-warn" id="qtyWarn" hidden>Quantidade alta. O Google pode pedir captcha ou bloquear por um tempo.</p>
                 <div class="row col">
                     <div class="row-line">
                         <div>
@@ -103,11 +101,19 @@
             <button type="button" class="primary" id="go">Buscar empresas</button>
             <div class="error" id="err"></div>
 
+            <section class="today" id="today" hidden>
+                <div class="jobs-head">
+                    <h2>Para hoje</h2>
+                </div>
+                <div id="todayList"></div>
+            </section>
+
             <section class="jobs">
                 <div class="jobs-head">
                     <h2>Suas buscas</h2>
                     <span class="engine" id="engine"><i></i>conectando</span>
                 </div>
+                <button type="button" class="ghost" id="bundle" hidden>Juntar planilha</button>
                 <div id="jobList"></div>
             </section>
         </div>
@@ -134,8 +140,13 @@
                 </div>
                 <div class="board-actions">
                     <button type="button" class="ghost" id="copyPhones">Copiar telefones</button>
+                    <button type="button" class="ghost" id="copyWhats">Copiar WhatsApp</button>
                     <button type="button" class="primary small" id="download">Baixar planilha</button>
                 </div>
+            </div>
+            <div class="progress-line">
+                <span id="progressText"></span>
+                <button type="button" class="ghost" id="nextLead">Próxima</button>
             </div>
             <div class="stats" id="stats"></div>
             <div class="board-tools">
@@ -145,6 +156,12 @@
                     <button type="button" data-f="social">Só rede social</button>
                     <button type="button" data-f="whats">WhatsApp</button>
                     <button type="button" data-f="email">Com e-mail</button>
+                    <button type="button" data-f="callfirst">Ligar primeiro</button>
+                    <button type="button" data-f="fresh">Só novas</button>
+                    <button type="button" data-f="callback">Retornar hoje</button>
+                    <button type="button" data-f="contacted">Já falei</button>
+                    <button type="button" data-f="donot">Não contatar</button>
+                    <button type="button" data-f="radius">No raio</button>
                 </div>
                 <label class="field slim">
                     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -157,8 +174,9 @@
                         <tr>
                             <th>Empresa</th>
                             <th>Bairro</th>
-                            <th class="num">Nota</th>
+                            <th class="num sortable" id="sortNota">Nota</th>
                             <th>Telefone</th>
+                            <th>E-mail</th>
                             <th>Site</th>
                             <th></th>
                         </tr>
@@ -171,7 +189,7 @@
 
     <div class="toast" id="toast"></div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <script src="/static/vendor/leaflet/leaflet.min.js"></script>
     <script src="/static/js/mazyos.js"></script>
 </body>
 </html>

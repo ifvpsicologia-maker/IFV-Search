@@ -74,6 +74,113 @@ func TestSelectOrdersSameSecondJobsByID(t *testing.T) {
 	}
 }
 
+func TestSaveMarkSurvivesJobDeletion(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	createTestJob(t, repo, "job-1", time.Unix(1, 0))
+
+	err := repo.SaveMark(ctx, web.PlaceMark{
+		Key:    "https://maps.example/clinica",
+		Status: web.MarkDoNotContact,
+		Note:   "pediu para sair",
+	})
+	if err != nil {
+		t.Fatalf("SaveMark: %v", err)
+	}
+
+	if err := repo.Delete(ctx, "job-1"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	marks, err := repo.ListMarks(ctx)
+	if err != nil {
+		t.Fatalf("ListMarks: %v", err)
+	}
+
+	if len(marks) != 1 || marks[0].Key != "https://maps.example/clinica" || marks[0].Status != web.MarkDoNotContact || marks[0].Note != "pediu para sair" {
+		t.Fatalf("marks = %+v", marks)
+	}
+}
+
+func TestSaveMarkClearsWhenStatusAndNoteAreEmpty(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	mark := web.PlaceMark{Key: "https://maps.example/clinica", Status: web.MarkContacted, Note: "liguei"}
+	if err := repo.SaveMark(ctx, mark); err != nil {
+		t.Fatalf("SaveMark: %v", err)
+	}
+
+	if err := repo.SaveMark(ctx, web.PlaceMark{Key: mark.Key}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+
+	marks, err := repo.ListMarks(ctx)
+	if err != nil {
+		t.Fatalf("ListMarks: %v", err)
+	}
+
+	if len(marks) != 0 {
+		t.Fatalf("marks = %+v, want none", marks)
+	}
+}
+
+func TestSaveMarkKeepsCallbackDate(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	err := repo.SaveMark(ctx, web.PlaceMark{
+		Key:        "https://maps.example/clinica",
+		Status:     web.MarkContacted,
+		Note:       "retornar",
+		CallbackOn: "2026-12-20",
+	})
+	if err != nil {
+		t.Fatalf("SaveMark: %v", err)
+	}
+
+	marks, err := repo.ListMarks(ctx)
+	if err != nil {
+		t.Fatalf("ListMarks: %v", err)
+	}
+
+	if len(marks) != 1 || marks[0].CallbackOn != "2026-12-20" || marks[0].Status != web.MarkContacted {
+		t.Fatalf("marks = %+v", marks)
+	}
+}
+
+func TestSaveMarkKeepsDateWithoutStatus(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	err := repo.SaveMark(ctx, web.PlaceMark{
+		Key:        "https://maps.example/clinica",
+		CallbackOn: "2026-12-20",
+	})
+	if err != nil {
+		t.Fatalf("SaveMark: %v", err)
+	}
+
+	marks, err := repo.ListMarks(ctx)
+	if err != nil {
+		t.Fatalf("ListMarks: %v", err)
+	}
+
+	if len(marks) != 1 || marks[0].CallbackOn != "2026-12-20" {
+		t.Fatalf("marks = %+v", marks)
+	}
+}
+
+func TestSaveMarkRejectsUnknownStatus(t *testing.T) {
+	repo := newTestRepo(t)
+
+	err := repo.SaveMark(context.Background(), web.PlaceMark{Key: "https://maps.example/clinica", Status: "interessado"})
+	if err == nil {
+		t.Fatal("expected error for unknown status")
+	}
+}
+
 func TestSchemaIndexesJobPaginationOrder(t *testing.T) {
 	repo := newTestRepo(t)
 
