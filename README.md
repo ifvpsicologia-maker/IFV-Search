@@ -26,7 +26,7 @@ Ele baixa o código, instala o que faltar e abre a ferramenta no navegador. Func
 
 ### Na mão (Windows)
 
-1. Na lateral desta página, clique em **Releases** e baixe o arquivo `mazyos-scraper-windows.zip`.
+1. Na lateral desta página, clique em **Releases** e baixe o arquivo `IFV-Search-windows.zip`.
 2. Extraia o zip numa pasta qualquer (Documentos, por exemplo).
 3. Dê dois cliques em **`Abrir IFV Search.cmd`**. O navegador abre sozinho em `http://localhost:8080`.
 
