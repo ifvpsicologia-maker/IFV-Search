@@ -332,6 +332,7 @@
     }
 
     var pendingDelete = null;
+    var pendingRestart = null;
 
     function renderJobs() {
         var list = $('jobList');
@@ -361,6 +362,11 @@
             var stop = (j.Status === 'pending' || j.Status === 'working')
                 ? '<button type="button" class="job-stop" data-stop="' + j.ID + '">Parar</button>'
                 : '';
+            var again = (j.Status === 'stopped' || j.Status === 'failed')
+                ? '<button type="button" class="job-stop" data-resume="' + j.ID + '">Retomar</button>'
+                    + '<button type="button" class="job-stop" data-restart="' + j.ID + '">'
+                    + (pendingRestart === j.ID ? 'Reiniciar?' : 'Reiniciar') + '</button>'
+                : '';
             var canBundle = j.Status === 'ok' || j.Status === 'stopped';
             var box = canBundle
                 ? '<label class="job-check"><input type="checkbox" data-bundle="' + j.ID + '"' + (state.bundle[j.ID] ? ' checked' : '') + '></label>'
@@ -371,6 +377,7 @@
                 '<div class="job-body"><div class="job-name">' + esc(j.Name) + '</div>' +
                 '<div class="job-meta">' + meta.join(' · ') + '</div></div>' +
                 stop +
+                again +
                 '<button type="button" class="job-del' + (conf ? ' confirm' : '') + '" data-del="' + j.ID + '" title="Excluir">' +
                 (conf ? 'Excluir?' : ICON.trash) + '</button></div>';
         }).join('');
@@ -407,6 +414,38 @@
                 return loadJobs();
             }).then(function () {
                 if (state.selected && state.selected.ID === stopId) loadPlaces(false);
+            });
+            return;
+        }
+        var resume = e.target.closest('[data-resume]');
+        if (resume) {
+            var resumeId = resume.getAttribute('data-resume');
+            fetch('/api/v1/jobs/' + resumeId + '/resume', { method: 'POST' }).then(function (r) {
+                if (!r.ok) toast('Não foi possível retomar essa busca');
+                return loadJobs();
+            });
+            return;
+        }
+        var restart = e.target.closest('[data-restart]');
+        if (restart) {
+            var restartId = restart.getAttribute('data-restart');
+            if (pendingRestart !== restartId) {
+                pendingRestart = restartId;
+                renderJobs();
+                setTimeout(function () {
+                    if (pendingRestart === restartId) {
+                        pendingRestart = null;
+                        renderJobs();
+                    }
+                }, 3000);
+                return;
+            }
+            pendingRestart = null;
+            fetch('/api/v1/jobs/' + restartId + '/restart', { method: 'POST' }).then(function (r) {
+                if (!r.ok) toast('Não foi possível reiniciar essa busca');
+                return loadJobs();
+            }).then(function () {
+                if (state.selected && state.selected.ID === restartId) loadPlaces(false);
             });
             return;
         }

@@ -392,6 +392,30 @@ func TestStopFinishedJobStaysFinished(t *testing.T) {
 	}
 }
 
+func TestJobListScriptOffersResumeAndRestart(t *testing.T) {
+	body, err := os.ReadFile("static/js/mazyos.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	script := string(body)
+
+	for _, piece := range []string{
+		"data-resume",
+		"data-restart",
+		">Retomar<",
+		"Reiniciar?",
+		"/resume",
+		"/restart",
+		"pendingRestart",
+		"3000",
+	} {
+		if !strings.Contains(script, piece) {
+			t.Fatalf("script missing %q", piece)
+		}
+	}
+}
+
 func TestResumeStoppedJobKeepsCSVAndQueuesIt(t *testing.T) {
 	const id = "55555555-5555-4555-8555-555555555555"
 
