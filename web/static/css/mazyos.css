@@ -155,6 +155,16 @@ svg:not(.leaflet-zoom-animated) {
 
 .brand-name { font-weight: 600; font-size: 16px; line-height: 1.2; }
 .brand-sub { color: var(--muted); font-size: 12px; font-weight: 400; }
+.logout { margin: 2px 0 0; }
+.logout button {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+.logout button:hover { color: var(--laranja); }
 
 .seg {
     display: flex;

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>IFV Search</title>
+    <link rel="icon" type="image/png" href="/static/img/ifv-simbolo.png">
+    <style>
+        @font-face { font-family: Hartwell; src: url("/static/fonts/Hartwell-Medium.otf") format("opentype"); font-weight: 500; font-display: swap; }
+        @font-face { font-family: Hartwell; src: url("/static/fonts/Hartwell-Semibold.otf") format("opentype"); font-weight: 600; font-display: swap; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            background: #fbfbfb;
+            color: #161d3e;
+            font-family: Hartwell, Palatino, Georgia, serif;
+            font-weight: 500;
+        }
+        form { width: min(380px, calc(100% - 48px)); }
+        img { height: 48px; width: auto; }
+        h1 { font-size: 28px; font-weight: 600; margin: 18px 0 8px; }
+        p { margin: 0 0 22px; line-height: 1.45; color: rgba(22, 29, 62, .72); }
+        label { display: block; font-size: 13px; margin-bottom: 8px; }
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid rgba(22, 29, 62, .18);
+            background: #fff;
+            border-radius: 10px;
+            padding: 12px 14px;
+            font: inherit;
+            color: inherit;
+        }
+        button {
+            margin-top: 16px;
+            width: 100%;
+            border: 0;
+            border-radius: 10px;
+            background: #ff6c1f;
+            color: #fff;
+            font: inherit;
+            font-weight: 600;
+            padding: 12px;
+            cursor: pointer;
+        }
+        .err {
+            color: #161d3e;
+            background: rgba(255, 108, 31, .12);
+            border-left: 3px solid #ff6c1f;
+            padding: 10px 12px;
+            margin-bottom: 16px;
+        }
+    </style>
+</head>
+<body>
+    <form method="post" action="{{if .Create}}/criar-senha{{else}}/entrar{{end}}" autocomplete="off">
+        <img src="/static/img/ifv-simbolo.png" alt="Instituto Frederico Vellasco">
+        {{if .Create}}
+        <h1>Crie a senha</h1>
+        <p>Esta senha abre o IFV Search. Guarde-a. Quem não souber dela não vê as buscas.</p>
+        {{else}}
+        <h1>Entrar</h1>
+        <p>Digite a senha do Instituto.</p>
+        {{end}}
+        {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+        <label for="senha">Senha</label>
+        <input id="senha" name="senha" type="password" required autofocus autocomplete="{{if .Create}}new-password{{else}}current-password{{end}}">
+        <button type="submit">{{if .Create}}Guardar senha{{else}}Entrar{{end}}</button>
+    </form>
+</body>
+</html>
