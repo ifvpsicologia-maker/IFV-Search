@@ -3,12 +3,16 @@ package webrunner
 
 import (
 	"context"
-	"io"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gosom/google-maps-scraper/runner"
+	"github.com/gosom/google-maps-scraper/runner/resume"
 	"github.com/gosom/google-maps-scraper/web"
 	"github.com/gosom/scrapemate"
 )
@@ -43,7 +47,7 @@ func TestScrapeJobMarksOKBeforeClosingMate(t *testing.T) {
 	w := &webrunner{
 		svc: svc,
 		cfg: &runner.Config{DataFolder: t.TempDir(), Concurrency: 1},
-		setupMate: func(_ context.Context, _ io.Writer, _ *web.Job) (mateRunner, error) {
+		setupMate: func(_ context.Context, _ *os.File, _ *web.Job, _ *resume.IdentitySet, _ bool) (mateRunner, error) {
 			return fakeMate{
 				onClose: func() {
 					got, err := svc.Get(context.Background(), job.ID)
@@ -90,7 +94,7 @@ func TestScrapeJobStopDoesNotMarkFinished(t *testing.T) {
 	w := &webrunner{
 		svc: svc,
 		cfg: &runner.Config{DataFolder: t.TempDir(), Concurrency: 1},
-		setupMate: func(context.Context, io.Writer, *web.Job) (mateRunner, error) {
+		setupMate: func(context.Context, *os.File, *web.Job, *resume.IdentitySet, bool) (mateRunner, error) {
 			return fakeMate{start: func(ctx context.Context, _ ...scrapemate.IJob) error {
 				close(started)
 				<-ctx.Done()
@@ -137,6 +141,119 @@ func TestScrapeJobStopDoesNotMarkFinished(t *testing.T) {
 
 	if got.Status != web.StatusStopped {
 		t.Fatalf("status = %q, want stopped", got.Status)
+	}
+}
+
+func TestScrapeJobResumeAppendsAndKeepsTheOldRow(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const id = "job-resume"
+	path := filepath.Join(dir, id+".csv")
+	original := "link,title\nhttps://maps.example/a,Clinica A\n"
+	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := &memoryJobRepo{}
+	svc := web.NewService(repo, dir)
+	job := web.Job{
+		ID: id, Name: "Hospital", Date: time.Now().UTC(), Status: web.StatusPending,
+		Data: web.JobData{Keywords: []string{"Hospital"}, Lang: "pt", Zoom: 15, Lat: "-16.6", Lon: "-49.2", Radius: 5000, Depth: 1, MaxTime: time.Minute},
+	}
+	if err := svc.Create(context.Background(), &job); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &webrunner{
+		svc: svc,
+		cfg: &runner.Config{DataFolder: dir, Concurrency: 1},
+		setupMate: func(_ context.Context, file *os.File, _ *web.Job, ids *resume.IdentitySet, writeHeader bool) (mateRunner, error) {
+			if writeHeader {
+				t.Fatal("existing csv must be appended")
+			}
+			if ids == nil || !ids.Has("https://maps.example/a") {
+				t.Fatal("existing link was not loaded")
+			}
+			if _, err := file.WriteString("https://maps.example/b,Clinica B\n"); err != nil {
+				t.Fatal(err)
+			}
+			return fakeMate{}, nil
+		},
+	}
+
+	if err := w.scrapeJob(context.Background(), &job); err != nil {
+		t.Fatalf("scrape job: %v", err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(got), "https://maps.example/a") || !strings.Contains(string(got), "https://maps.example/b") {
+		t.Fatalf("csv = %q", got)
+	}
+}
+
+func TestScrapeJobBrowserFailureMarksFailed(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	repo := &memoryJobRepo{}
+	svc := web.NewService(repo, dir)
+	job := web.Job{
+		ID: "job-fail", Name: "Hospital", Date: time.Now().UTC(), Status: web.StatusPending,
+		Data: web.JobData{Keywords: []string{"Hospital"}, Lang: "pt", Zoom: 15, Lat: "-16.6", Lon: "-49.2", Radius: 5000, Depth: 1, MaxTime: time.Minute},
+	}
+	if err := svc.Create(context.Background(), &job); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &webrunner{
+		svc: svc,
+		cfg: &runner.Config{DataFolder: dir, Concurrency: 1},
+		setupMate: func(context.Context, *os.File, *web.Job, *resume.IdentitySet, bool) (mateRunner, error) {
+			return fakeMate{start: func(context.Context, ...scrapemate.IJob) error {
+				return errors.New("could not get driver instance")
+			}}, nil
+		},
+	}
+
+	if err := w.scrapeJob(context.Background(), &job); err == nil {
+		t.Fatal("expected browser error")
+	}
+
+	got, err := svc.Get(context.Background(), job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Status != web.StatusFailed {
+		t.Fatalf("status = %q, want failed", got.Status)
+	}
+}
+
+func TestOpenJobResultsOnEmptyFileWritesHeader(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "empty.csv")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	file, ids, writeHeader, err := openJobResults(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	if !writeHeader {
+		t.Fatal("empty file must be treated as new")
+	}
+
+	if ids == nil || ids.Has("https://maps.example/a") {
+		t.Fatal("empty file must not carry identities")
 	}
 }
 

@@ -5,21 +5,19 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/gosom/google-maps-scraper/deduper"
 	"github.com/gosom/google-maps-scraper/exiter"
 	"github.com/gosom/google-maps-scraper/runner"
+	"github.com/gosom/google-maps-scraper/runner/resume"
 	"github.com/gosom/google-maps-scraper/tlmt"
 	"github.com/gosom/google-maps-scraper/web"
 	"github.com/gosom/google-maps-scraper/web/sqlite"
 	"github.com/gosom/scrapemate"
-	"github.com/gosom/scrapemate/adapters/writers/csvwriter"
 	"github.com/gosom/scrapemate/scrapemateapp"
 	"golang.org/x/sync/errgroup"
 )
@@ -28,7 +26,7 @@ type webrunner struct {
 	srv       *web.Server
 	svc       *web.Service
 	cfg       *runner.Config
-	setupMate func(context.Context, io.Writer, *web.Job) (mateRunner, error)
+	setupMate func(context.Context, *os.File, *web.Job, *resume.IdentitySet, bool) (mateRunner, error)
 }
 
 type mateRunner interface {
@@ -157,8 +155,11 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 
 	outpath := filepath.Join(w.cfg.DataFolder, job.ID+".csv")
 
-	outfile, err := os.Create(outpath)
+	outfile, ids, writeHeader, err := openJobResults(outpath)
 	if err != nil {
+		job.Status = web.StatusFailed
+		_ = w.svc.Update(ctx, job)
+
 		return err
 	}
 
@@ -171,7 +172,7 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 		setupMate = defaultSetupMate(w.cfg)
 	}
 
-	mate, err := setupMate(ctx, outfile, job)
+	mate, err := setupMate(ctx, outfile, job, ids, writeHeader)
 	if err != nil {
 		job.Status = web.StatusFailed
 
@@ -190,7 +191,6 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 		coords = job.Data.Lat + "," + job.Data.Lon
 	}
 
-	dedup := deduper.New()
 	exitMonitor := exiter.New()
 
 	seedJobs, err := runner.CreateSeedJobs(
@@ -208,7 +208,7 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 
 			return float64(job.Data.Radius)
 		}(),
-		dedup,
+		ids,
 		exitMonitor,
 		w.cfg.ExtraReviews || job.Data.ExtraReviews,
 	)
@@ -269,6 +269,8 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 			cancel()
 
 			if current, getErr := w.svc.Get(context.Background(), job.ID); getErr != nil || current.Status != web.StatusStopped {
+				job.Status = web.StatusFailed
+
 				err2 := w.svc.Update(ctx, job)
 				if err2 != nil {
 					log.Printf("failed to update job status: %v", err2)
@@ -290,8 +292,36 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 	return w.svc.Update(ctx, job)
 }
 
-func defaultSetupMate(cfg *runner.Config) func(context.Context, io.Writer, *web.Job) (mateRunner, error) {
-	return func(_ context.Context, writer io.Writer, job *web.Job) (mateRunner, error) {
+func openJobResults(path string) (*os.File, *resume.IdentitySet, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, nil, false, err
+	}
+
+	if err != nil || info.Size() == 0 {
+		file, createErr := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if createErr != nil {
+			return nil, nil, false, createErr
+		}
+
+		return file, resume.NewIdentitySet(), true, nil
+	}
+
+	ids, err := resume.LoadResultIdentities(path, false)
+	if err != nil {
+		return nil, nil, false, err
+	}
+
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, nil, false, err
+	}
+
+	return file, ids, false, nil
+}
+
+func defaultSetupMate(cfg *runner.Config) func(context.Context, *os.File, *web.Job, *resume.IdentitySet, bool) (mateRunner, error) {
+	return func(_ context.Context, file *os.File, job *web.Job, ids *resume.IdentitySet, writeHeader bool) (mateRunner, error) {
 		opts := []func(*scrapemateapp.Config) error{
 			scrapemateapp.WithConcurrency(cfg.Concurrency),
 			scrapemateapp.WithExitOnInactivity(time.Minute * 3),
@@ -330,7 +360,7 @@ func defaultSetupMate(cfg *runner.Config) func(context.Context, io.Writer, *web.
 
 		log.Printf("job %s has proxy: %v", job.ID, hasProxy)
 
-		csvWriter := csvwriter.NewCsvWriter(csv.NewWriter(writer))
+		csvWriter := resume.NewCSVAppendWriter(csv.NewWriter(file), writeHeader, ids, nil, file.Sync)
 
 		writers := []scrapemate.ResultWriter{csvWriter}
 
