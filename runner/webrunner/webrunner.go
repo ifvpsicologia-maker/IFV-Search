@@ -172,7 +172,9 @@ func (w *webrunner) scrapeJob(ctx context.Context, job *web.Job) error {
 		setupMate = defaultSetupMate(w.cfg)
 	}
 
-	mate, err := setupMate(ctx, outfile, job, ids, writeHeader)
+	// The deduper records a place as soon as it is queued. The writer must keep
+	// its own copy, or that queue mark makes the company look already saved.
+	mate, err := setupMate(ctx, outfile, job, ids.Clone(), writeHeader)
 	if err != nil {
 		job.Status = web.StatusFailed
 

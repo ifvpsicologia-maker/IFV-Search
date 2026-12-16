@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosom/google-maps-scraper/gmaps"
 	"github.com/gosom/google-maps-scraper/runner"
 	"github.com/gosom/google-maps-scraper/runner/resume"
 	"github.com/gosom/google-maps-scraper/web"
@@ -141,6 +142,58 @@ func TestScrapeJobStopDoesNotMarkFinished(t *testing.T) {
 
 	if got.Status != web.StatusStopped {
 		t.Fatalf("status = %q, want stopped", got.Status)
+	}
+}
+
+func TestScrapeJobWriterDoesNotTreatQueuedPlaceAsSaved(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	repo := &memoryJobRepo{}
+	svc := web.NewService(repo, dir)
+	job := web.Job{
+		ID: "job-writer-copy", Name: "Colegio", Date: time.Now().UTC(), Status: web.StatusPending,
+		Data: web.JobData{
+			Keywords: []string{"colegio"},
+			Lang:     "pt",
+			Zoom:     14,
+			Lat:      "-16.68",
+			Lon:      "-49.27",
+			Radius:   5000,
+			Depth:    1,
+			MaxTime:  time.Minute,
+		},
+	}
+	if err := svc.Create(context.Background(), &job); err != nil {
+		t.Fatal(err)
+	}
+
+	const link = "https://www.google.com/maps/place/Colegio/data=!4m7"
+	w := &webrunner{
+		svc: svc,
+		cfg: &runner.Config{DataFolder: dir, Concurrency: 1},
+		setupMate: func(_ context.Context, _ *os.File, _ *web.Job, ids *resume.IdentitySet, _ bool) (mateRunner, error) {
+			return fakeMate{start: func(ctx context.Context, seeds ...scrapemate.IJob) error {
+				if len(seeds) != 1 {
+					t.Fatalf("seeds = %d", len(seeds))
+				}
+				gjob, ok := seeds[0].(*gmaps.GmapJob)
+				if !ok || gjob.Deduper == nil {
+					t.Fatal("seed is not a map job with a deduper")
+				}
+				if !gjob.Deduper.AddIfNotExists(ctx, link) {
+					t.Fatal("deduper rejected a new place")
+				}
+				if ids.Has(link) {
+					t.Fatal("queued place was marked as already saved")
+				}
+				return nil
+			}}, nil
+		},
+	}
+
+	if err := w.scrapeJob(context.Background(), &job); err != nil {
+		t.Fatalf("scrape job: %v", err)
 	}
 }
 
