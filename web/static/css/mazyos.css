@@ -246,6 +246,7 @@ kbd {
     font-weight: 400;
 }
 .hint b { font-weight: 500; color: var(--ink-2); }
+.hint.tight { margin: 0 14px 12px; }
 .hint.ok { color: var(--ink-2); }
 .hint.ok::before { content: "✓ "; color: var(--ink); }
 

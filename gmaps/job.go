@@ -180,6 +180,7 @@ func (j *GmapJob) Process(ctx context.Context, resp *scrapemate.Response) (any, 
 				}
 
 				nextJob := NewPlaceJob(j.ID, j.LangCode, href, j.ExtractEmail, j.ExtractExtraReviews, jopts...)
+				nextJob.ListTitle = listTitle(s)
 
 				if j.Deduper == nil || j.Deduper.AddIfNotExists(ctx, href) {
 					next = append(next, nextJob)
@@ -200,6 +201,15 @@ func (j *GmapJob) Process(ctx context.Context, resp *scrapemate.Response) (any, 
 	log.Info(fmt.Sprintf("%d places found", len(next)))
 
 	return nil, next, nil
+}
+
+func listTitle(s *goquery.Selection) string {
+	title := strings.TrimSpace(s.AttrOr("aria-label", ""))
+	if title == "" {
+		title = strings.TrimSpace(s.Text())
+	}
+
+	return title
 }
 
 func (j *GmapJob) BrowserActions(ctx context.Context, page scrapemate.BrowserPage) scrapemate.Response {

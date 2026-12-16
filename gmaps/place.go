@@ -21,6 +21,7 @@ type PlaceJob struct {
 
 	UsageInResults          bool
 	ExtractEmail            bool
+	ListTitle               string
 	ExitMonitor             exiter.Exiter
 	ExtractExtraReviews     bool
 	WriterManagedCompletion bool
@@ -109,29 +110,17 @@ func (j *PlaceJob) Process(_ context.Context, resp *scrapemate.Response) (any, [
 	}()
 
 	if resp.Error != nil {
-		if j.ExitMonitor != nil {
-			j.ExitMonitor.IncrPlacesCompleted(1)
-		}
-
-		return nil, nil, resp.Error
+		return j.keepListedPlace(resp.Error)
 	}
 
 	raw, ok := resp.Meta["json"].([]byte)
 	if !ok {
-		if j.ExitMonitor != nil {
-			j.ExitMonitor.IncrPlacesCompleted(1)
-		}
-
-		return nil, nil, fmt.Errorf("could not convert to []byte")
+		return j.keepListedPlace(fmt.Errorf("could not convert to []byte"))
 	}
 
 	entry, err := EntryFromJSON(raw)
 	if err != nil {
-		if j.ExitMonitor != nil {
-			j.ExitMonitor.IncrPlacesCompleted(1)
-		}
-
-		return nil, nil, err
+		return j.keepListedPlace(err)
 	}
 
 	entry.ID = j.ParentID
@@ -331,6 +320,74 @@ func (j *PlaceJob) getReviewCount(data []byte) int {
 
 func (j *PlaceJob) UseInResults() bool {
 	return j.UsageInResults
+}
+
+// keepListedPlace saves the name already seen on the map when the place page
+// itself cannot be read. Without a name, the original error is returned.
+func (j *PlaceJob) keepListedPlace(reason error) (any, []scrapemate.IJob, error) {
+	entry := j.listedEntry()
+	if entry == nil {
+		if j.ExitMonitor != nil {
+			j.ExitMonitor.IncrPlacesCompleted(1)
+		}
+
+		return nil, nil, reason
+	}
+
+	if j.ExitMonitor != nil && !j.WriterManagedCompletion {
+		j.ExitMonitor.IncrPlacesCompleted(1)
+	}
+
+	return entry, nil, nil
+}
+
+func (j *PlaceJob) listedEntry() *Entry {
+	title := strings.TrimSpace(j.ListTitle)
+	if title == "" {
+		title = placeTitleFromURL(j.GetURL())
+	}
+
+	if title == "" {
+		return nil
+	}
+
+	return &Entry{
+		ID:    j.ParentID,
+		Title: title,
+		Link:  j.GetURL(),
+	}
+}
+
+func placeTitleFromURL(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+
+	const marker = "/maps/place/"
+
+	path := parsed.EscapedPath()
+	index := strings.Index(path, marker)
+	if index < 0 {
+		return ""
+	}
+
+	name := path[index+len(marker):]
+	if slash := strings.Index(name, "/"); slash >= 0 {
+		name = name[:slash]
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" || name == "_" || name == ".." {
+		return ""
+	}
+
+	decoded, err := url.PathUnescape(name)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(strings.ReplaceAll(decoded, "+", " "))
 }
 
 const js = `
