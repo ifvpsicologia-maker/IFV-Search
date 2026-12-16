@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 )
@@ -29,9 +30,14 @@ const (
 )
 
 type Server struct {
-	tmpl map[string]*template.Template
-	srv  *http.Server
-	svc  *Service
+	tmpl            map[string]*template.Template
+	srv             *http.Server
+	svc             *Service
+	authMu          sync.Mutex
+	authCached      bool
+	authRec         senhaRecord
+	authFails       int
+	authLockedUntil time.Time
 }
 
 func New(svc *Service, addr string) (*Server, error) {
@@ -57,6 +63,9 @@ func New(svc *Service, addr string) (*Server, error) {
 	mux := http.NewServeMux()
 
 	mux.Handle("/static/", http.StripPrefix("/static/", fileServer))
+	mux.HandleFunc("/entrar", ans.entrar)
+	mux.HandleFunc("/criar-senha", ans.criarSenha)
+	mux.HandleFunc("/sair", ans.sair)
 	mux.HandleFunc("/scrape", ans.scrape)
 	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
 		r = requestWithID(r)
@@ -107,6 +116,36 @@ func New(svc *Service, addr string) (*Server, error) {
 		}
 
 		ans.apiStopJob(w, r)
+	})
+
+	mux.HandleFunc("/api/v1/jobs/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
+		r = requestWithID(r)
+
+		if r.Method != http.MethodPost {
+			renderJSON(w, http.StatusMethodNotAllowed, apiError{
+				Code:    http.StatusMethodNotAllowed,
+				Message: methodNotAllowedMessage,
+			})
+
+			return
+		}
+
+		ans.apiRequeueJob(w, r, false)
+	})
+
+	mux.HandleFunc("/api/v1/jobs/{id}/restart", func(w http.ResponseWriter, r *http.Request) {
+		r = requestWithID(r)
+
+		if r.Method != http.MethodPost {
+			renderJSON(w, http.StatusMethodNotAllowed, apiError{
+				Code:    http.StatusMethodNotAllowed,
+				Message: methodNotAllowedMessage,
+			})
+
+			return
+		}
+
+		ans.apiRequeueJob(w, r, true)
 	})
 
 	mux.HandleFunc("/api/v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -175,8 +214,7 @@ func New(svc *Service, addr string) (*Server, error) {
 		ans.apiGetPlaces(w, r)
 	})
 
-	handler := securityHeaders(mux)
-	ans.srv.Handler = handler
+	ans.srv.Handler = securityHeaders(ans.gate(mux))
 
 	tmplsKeys := []string{
 		"static/templates/index.html",
@@ -184,6 +222,7 @@ func New(svc *Service, addr string) (*Server, error) {
 		"static/templates/job_row.html",
 		"static/templates/job_view.html",
 		"static/templates/redoc.html",
+		"static/templates/login.html",
 	}
 
 	for _, key := range tmplsKeys {
@@ -809,6 +848,61 @@ func (s *Server) apiStopJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job.Status = StatusStopped
+
+	if err := s.svc.Update(r.Context(), &job); err != nil {
+		renderJSON(w, http.StatusInternalServerError, apiError{
+			Code:    http.StatusInternalServerError,
+			Message: err.Error(),
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) apiRequeueJob(w http.ResponseWriter, r *http.Request, restart bool) {
+	id, ok := getIDFromRequest(r)
+	if !ok {
+		renderJSON(w, http.StatusUnprocessableEntity, apiError{
+			Code:    http.StatusUnprocessableEntity,
+			Message: "Invalid ID",
+		})
+
+		return
+	}
+
+	job, err := s.svc.Get(r.Context(), id.String())
+	if err != nil {
+		renderJSON(w, http.StatusNotFound, apiError{
+			Code:    http.StatusNotFound,
+			Message: http.StatusText(http.StatusNotFound),
+		})
+
+		return
+	}
+
+	if job.Status != StatusStopped && job.Status != StatusFailed {
+		renderJSON(w, http.StatusConflict, apiError{
+			Code:    http.StatusConflict,
+			Message: "a busca não está parada",
+		})
+
+		return
+	}
+
+	if restart {
+		if err := s.svc.RemoveCSV(id.String()); err != nil {
+			renderJSON(w, http.StatusInternalServerError, apiError{
+				Code:    http.StatusInternalServerError,
+				Message: err.Error(),
+			})
+
+			return
+		}
+	}
+
+	job.Status = StatusPending
 
 	if err := s.svc.Update(r.Context(), &job); err != nil {
 		renderJSON(w, http.StatusInternalServerError, apiError{

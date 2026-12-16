@@ -118,6 +118,20 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return s.repo.Delete(ctx, id)
 }
 
+// RemoveCSV deletes the job's result file. A missing file is not an error.
+func (s *Service) RemoveCSV(id string) error {
+	datapath, err := s.csvPath(id)
+	if err != nil {
+		return err
+	}
+
+	if err := os.Remove(datapath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	return nil
+}
+
 func (s *Service) Update(ctx context.Context, job *Job) error {
 	return s.repo.Update(ctx, job)
 }
